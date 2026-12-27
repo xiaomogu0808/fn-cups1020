@@ -367,6 +367,7 @@ tar -czf "/vol2/backup/cups-web-$(date +%F).tar.gz" /opt/cups-web \
 | 7 | `avahi-daemon.service` 启动失败：`Failed to open file '/etc/avahi/avahi-daemon.conf'` | 精简系统只有 avahi 二进制与 service，缺失主配置文件 | 自动从 `cups` 容器复制 `avahi-daemon.conf` 并设 644，必要时 apt 安装 `avahi-daemon avahi-utils` |
 | 8 | `Failed to find user 'avahi'` | 缺失 `avahi` 系统用户/组及 `/run/avahi-daemon` | 自动 `groupadd -r avahi` / `useradd -r` 并创建运行目录 |
 | 9 | `not allowed to own the service "org.freedesktop.Avahi"` | 缺失 `/etc/dbus-1/system.d/avahi-dbus.conf`，D-Bus 拒绝注册 Avahi 服务名 | 自动写入标准 D-Bus 策略并重启 `dbus` |
+| 10 | 卸载后重装，`systemctl restart docker` 后报 `Cannot connect to the Docker daemon` | 飞牛 `docker.service` 重启需 5–15 秒，脚本在重启命令返回后立即执行 `docker info`，形成时序竞态 | 重启后轮询 `docker info` 最多 90 秒，确认守护进程就绪再继续 |
 
 另外两项使用层面的实测发现：
 

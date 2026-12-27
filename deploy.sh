@@ -127,7 +127,17 @@ if [ "$DOCKER_FIX" -eq 1 ]; then
       systemctl daemon-reload
     fi
     systemctl restart docker
-    NEW_ROOT="$(docker info --format '{{.DockerRootDir}}')"
+    # 飞牛重启 docker.service 需要 5-15 秒，重启命令返回时守护进程往往尚未就绪
+    DOCKER_READY=0
+    NEW_ROOT=""
+    for _ in $(seq 1 90); do
+      if NEW_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)"; then
+        DOCKER_READY=1
+        break
+      fi
+      sleep 1
+    done
+    [ "$DOCKER_READY" -eq 1 ] || die "重启 Docker 后守护进程未在 90 秒内就绪，请检查 journalctl -u docker.service"
     [ "$NEW_ROOT" = "/var/lib/docker" ] || die "Docker data-root 未生效：当前 $NEW_ROOT"
     log "Docker data-root 已确认：$NEW_ROOT"
   fi
