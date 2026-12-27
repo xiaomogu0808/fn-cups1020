@@ -215,8 +215,16 @@ fi
 
 # ----------------------------- 6. AirPrint 广播与 udev 规则 -----------------------------
 log '步骤 6/7: 配置 AirPrint/mDNS 广播与固件 udev 规则'
-if ! command -v avahi-daemon >/dev/null 2>&1; then
-  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq avahi-daemon
+if ! command -v avahi-daemon >/dev/null 2>&1 || [ ! -f /etc/avahi/avahi-daemon.conf ]; then
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq avahi-daemon avahi-utils
+  fi
+fi
+# 部分精简系统只有二进制而缺少默认配置，此时从 cups 容器复制一份
+if [ ! -f /etc/avahi/avahi-daemon.conf ]; then
+  mkdir -p /etc/avahi/services
+  docker cp cups:/etc/avahi/avahi-daemon.conf /etc/avahi/avahi-daemon.conf 2>/dev/null || true
 fi
 backup_file /etc/avahi/services/hp1020-airprint.service
 sed -e "s#__PRINTER_NAME__#${PRINTER_NAME}#g" \
