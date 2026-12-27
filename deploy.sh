@@ -163,10 +163,19 @@ cp -f "$SCRIPT_DIR/templates/HP_LaserJet_1020.ppd" "$INSTALL_DIR/etc/ppd/HP_Lase
 log '步骤 3/7: 启动 cups-web 容器'
 (cd "$INSTALL_DIR" && "${COMPOSE[@]}" up -d)
 
-if [ "$CUPSD_CHANGED" -eq 1 ] && docker ps --format '{{.Names}}' | grep -qx cups; then
-  log 'cupsd.conf 已更新，重启容器以加载新配置'
-  docker restart cups >/dev/null
-fi
+# cups-files.conf 不在挂载目录中，需在容器内确保 root 属于 CUPS @SYSTEM 组，
+# 否则容器内的 lpadmin / lpinfo 会报 Forbidden
+docker exec -u root cups bash -c '
+  f=/etc/cups/cups-files.conf
+  cp -n "$f" "${f}.bak-deploy" 2>/dev/null || true
+  if grep -q "^[[:space:]]*SystemGroup" "$f"; then
+    sed -i "s/^[[:space:]]*SystemGroup.*/SystemGroup root lpadmin/" "$f"
+  else
+    echo "SystemGroup root lpadmin" >> "$f"
+  fi
+'
+log '重启容器以加载 CUPS 策略'
+docker restart cups >/dev/null
 for _ in $(seq 1 40); do
   if docker exec cups lpstat -r 2>/dev/null | grep -q 'scheduler is running'; then break; fi
   sleep 1

@@ -14,6 +14,15 @@ PPD_REF="/etc/cups/ppd/.hp1020-plus-template.ppd"
 
 log() { printf '[setup-queues] %s\n' "$*"; }
 
+# 确保容器 root 被 CUPS 识别为 @SYSTEM（否则 lpadmin/lpinfo 报 Forbidden）
+CF=/etc/cups/cups-files.conf
+if [ -f "$CF" ] && ! grep -qE '^[[:space:]]*SystemGroup[[:space:]]+.*root' "$CF"; then
+  cp -n "$CF" "${CF}.bak-deploy" 2>/dev/null || true
+  sed -i '/^[[:space:]]*SystemGroup/d' "$CF"
+  echo 'SystemGroup root lpadmin' >> "$CF"
+  log '已添加 SystemGroup root lpadmin，请重启 cupsd 后生效'
+fi
+
 # 1. 驱动与固件
 if ! dpkg-query -W -f='${Status}' printer-driver-foo2zjs 2>/dev/null | grep -q 'install ok installed'; then
   log '安装 printer-driver-foo2zjs ...'
