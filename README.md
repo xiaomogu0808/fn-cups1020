@@ -72,6 +72,8 @@ sudo bash deploy.sh
 
 若您 Fork 了本仓库，请把上面地址中的 `xiaomogu0808` 换成自己的 GitHub 用户名。文档中的尖括号（如 `YOUR_NAS_IP`）均表示需要替换的占位符，直接复制命令时请勿保留尖括号。
 
+**参数校验**：脚本会检查 `--host-ip` 必须为合法 IPv4，且 `--printer-name` 仅允许 ASCII 可打印字符。后者是因为模板 PPD 使用 `ISOLatin1` 编码，中文名称会导致 IPP `printer-make-and-model` 乱码并可能影响 iOS 发现；如需区分主备两台设备，请使用纯英文名称，例如 `HP LaserJet 1020 Plus Test`。
+
 脚本会依次完成 7 步，并在执行前备份所有将被修改的现有配置：
 
 1. 修复 Docker `data-root` 与 systemd override（可用 `--skip-docker-fix` 跳过）
@@ -350,7 +352,32 @@ tar -czf "/vol2/backup/cups-web-$(date +%F).tar.gz" /opt/cups-web \
 | `templates/daemon.json` | fnOS 可用的 Docker data-root 与日志轮转配置 |
 | `templates/override.conf` | 阻止 `dockermgr` 重置 Docker 配置的 systemd drop-in |
 
-## 10. 致谢与许可
+## 10. 附录：第二台 N1 实测复盘（一键部署失败原因与修复）
+
+首版脚本在第一台 N1 上可用，但在第二台精简版飞牛 N1 上完整实测时暴露了 9 类问题。以下按发生顺序记录根因与固化修复，**所有修复均已合入当前 `deploy.sh`、`scripts/setup-queues.sh` 与 `templates/cupsd.conf`**。
+
+| # | 阶段 / 报错 | 根因 | 固化修复 |
+|---|---|---|---|
+| 1 | 复制 README 命令报 `your-account: No such file or directory` | 文档中 `<your-account>` 是占位符，Shell 将 `<` 解释为输入重定向 | README 改为真实仓库地址，其余占位符统一为 `YOUR_NAS_IP` |
+| 2 | 手工执行 4.1 报 `daemon.json: Permission denied`、`polkit Authentication failed` | 以普通用户写 `/etc` 并直接调用 `systemctl`，触发 polkit 要求 root 密码；且 `sudo cat > file` 的重定向仍由普通用户 Shell 打开 | README 明确标注须 `sudo -i`；一键脚本内部自动提权 |
+| 3 | `git clone` 报 `HTTP/2 stream 1 was not closed cleanly` | 国内网络访问 GitHub 的 HTTP/2 链路不稳定 | 文档提供 `git -c http.version=HTTP/1.1 clone --depth 1`、ZIP 下载与本地传输备选 |
+| 4 | `lpinfo: Forbidden`，误报「未检测到 HP LaserJet 1020 USB 设备」 | `cupsd.conf` 将 `CUPS-Get-Devices` 归入 `@SYSTEM` 管理员权限块 | 模板中放开 `CUPS-Get-Devices`；`setup-queues.sh` 增加 sysfs USB 发现回退 |
+| 5 | `lpadmin: Forbidden` | 精简系统 CUPS 的 `SystemGroup` 不含 `root`，容器内 root 不被识别为 `@SYSTEM` | `deploy.sh` 在容器内写入 `SystemGroup root lpadmin` 并重启容器加载 |
+| 6 | 访客模式写入数据库后变为 `guest_mode=0`、`retention_days=0` | 步骤 5 写入后立即 `docker restart cups`，cups-web 启动时以默认值重置 `settings` 表 | 移除该重启；写库后直接轮询 `/api/public-settings` 确认 |
+| 7 | `avahi-daemon.service` 启动失败：`Failed to open file '/etc/avahi/avahi-daemon.conf'` | 精简系统只有 avahi 二进制与 service，缺失主配置文件 | 自动从 `cups` 容器复制 `avahi-daemon.conf` 并设 644，必要时 apt 安装 `avahi-daemon avahi-utils` |
+| 8 | `Failed to find user 'avahi'` | 缺失 `avahi` 系统用户/组及 `/run/avahi-daemon` | 自动 `groupadd -r avahi` / `useradd -r` 并创建运行目录 |
+| 9 | `not allowed to own the service "org.freedesktop.Avahi"` | 缺失 `/etc/dbus-1/system.d/avahi-dbus.conf`，D-Bus 拒绝注册 Avahi 服务名 | 自动写入标准 D-Bus 策略并重启 `dbus` |
+
+另外两项使用层面的实测发现：
+
+- **中文打印机名称**：`--printer-name "HP LaserJet 1020 Plus (测试)"` 在 PPD（`ISOLatin1`）生成的 `printer-make-and-model` 中变成乱码 `æµè¯`，并影响 iOS 服务发现。脚本现强制校验名称仅含 ASCII 可打印字符，建议用 `HP LaserJet 1020 Plus Test` 区分主备机。
+- **占位符原样传入**：用户执行 `--host-ip 第二台N1的IP` 导致 `adminurl` 写入字面文字。脚本现校验 `--host-ip` 必须为合法 IPv4，避免无效广播记录。
+
+最终在第二台（第二台 N1 的 IP）的验证结果：容器与两条队列 idle、`guestMode: true`、`avahi-daemon` active 且注册 `HP LaserJet 1020 Plus Test`、电脑侧 mDNS 查询收到来自 第二台 N1 的 IP 的广播响应、3 个打印任务全部 `completed`。iPhone 端若仍显示旧条目，需在打印列表「ⓘ → 移除打印机」后重新发现（见 5.2 节）。
+
+---
+
+## 11. 致谢与许可
 
 - [hanxi/cups-web](https://github.com/hanxi/cups-web)：网页上传打印服务与 `hp-firmware-monitor`
 - [foo2zjs](http://foo2zjs.rkkda.com/) / Debian `printer-driver-foo2zjs`：HP 1020 ZjStream 驱动与 `getweb`

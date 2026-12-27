@@ -91,7 +91,13 @@ if [ -z "$HOST_IP" ]; then
   [ -n "$HOST_IP" ] || HOST_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk 'for(i=1;i<=NF;i++) if($i=="src") print $(i+1)')"
 fi
 [ -n "$HOST_IP" ] || die "无法自动探测本机 IP，请用 --host-ip 指定"
+if ! printf '%s' "$HOST_IP" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+  die "--host-ip 必须是真实 IPv4 地址（当前为「$HOST_IP」），请勿保留占位符文字"
+fi
 [ "$QUEUE_AIRPRINT" != "$QUEUE_WEB" ] || die "两个队列名必须不同"
+if ! printf '%s' "$PRINTER_NAME" | LC_ALL=C grep -qE '^[[:print:]]+$'; then
+  die "--printer-name 仅支持 ASCII 可打印字符（PPD 使用 ISOLatin1 编码，中文会导致 IPP 型号乱码及 iOS 发现异常），例如：HP LaserJet 1020 Plus Test"
+fi
 
 log "目标主机 IP: $HOST_IP | 部署目录: $INSTALL_DIR | 网页端口: $WEB_PORT"
 if [ "$ASSUME_YES" -ne 1 ]; then
