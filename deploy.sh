@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# HP LaserJet 1020 / 1020 Plus 在飞牛 fnOS 上的一键部署脚本
+# 项目：https://github.com/<your-account>/fn-cups1020
+# 用法：git clone <repo-url> && cd fn-cups1020 && sudo bash deploy.sh [--host-ip <N1-IP>] [--yes]
+set -euo pipefail
+
+# ----------------------------- 默认参数 -----------------------------
+INSTALL_DIR="/opt/cups-web"
+WEB_PORT="1180"
+IMAGE="hanxi/cups-web:latest"
+PRINTER_NAME="HP LaserJet 1020 Plus"
+QUEUE_AIRPRINT="HP_LaserJet_1020"   # iPhone AirPrint / Android Mopria
+QUEUE_WEB="HP1020Plus"              # 网页打印 / Windows IPP
+HOST_IP=""
+USB_SERIAL=""
+DOCKER_FIX=1
+GUEST_MODE=1
+ASSUME_YES=0
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# ----------------------------- 参数解析 -----------------------------
+usage() {
+  cat <<'EOF'
+用法: sudo bash deploy.sh [选项]
+
+选项:
+  --host-ip IP          N1 的局域网 IP（默认自动探测）
+  --install-dir DIR     部署目录（默认 /opt/cups-web）
+  --web-port PORT       网页打印端口（默认 1180）
+  --image IMAGE         cups-web 镜像（默认 hanxi/cups-web:latest）
+  --printer-name NAME   打印机显示名称（默认 "HP LaserJet 1020 Plus"）
+  --queue-airprint NAME AirPrint/Android 队列（默认 HP_LaserJet_1020）
+  --queue-web NAME      网页/Windows 队列（默认 HP1020Plus）
+  --usb-serial SERIAL   强制指定 USB 序列号（默认自动发现）
+  --skip-docker-fix     跳过 Docker data-root 与 systemd override 修复
+  --no-guest            不开启 cups-web 免登录访客模式
+  -y, --yes             非交互模式（对所有提示采用默认值）
+  -h, --help            显示帮助
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --host-ip)         HOST_IP="${2:-}"; shift 2 ;;
+    --install-dir)     INSTALL_DIR="${2:-}"; shift 2 ;;
+    --web-port)        WEB_PORT="${2:-}"; shift 2 ;;
+    --image)           IMAGE="${2:-}"; shift 2 ;;
+    --printer-name)    PRINTER_NAME="${2:-}"; shift 2 ;;
+    --queue-airprint)  QUEUE_AIRPRINT="${2:-}"; shift 2 ;;
+    --queue-web)       QUEUE_WEB="${2:-}"; shift 2 ;;
+    --usb-serial)      USB_SERIAL="${2:-}"; shift 2 ;;
+    --skip-docker-fix) DOCKER_FIX=0; shift ;;
+    --no-guest)        GUEST_MODE=0; shift ;;
+    -y|--yes)          ASSUME_YES=1; shift ;;
+    -h|--help)         usage; exit 0 ;;
+    *) printf '未知参数: %s\n' "$1" >&2; usage; exit 1 ;;
+  esac
+done
+
+# ----------------------------- 基础检查 -----------------------------
+if [ "$(id -u)" -ne 0 ]; then
+  exec sudo bash "$SCRIPT_DIR/deploy.sh" "$@"
+fi
+
+log()  { printf '\033[32m[deploy]\033[0m %s\n' "$*"; }
+warn() { printf '\033[33m[warn]\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
+
+TS="$(date +%Y%m%d%H%M%S)"
+backup_file() {
+  local f="$1"
+  [ -e "$f" ] || return 0
+  local b="${f}.bak-${TS}"
+  cp -a "$f" "$b"
+  log "已备份 $f -> $b"
+}
+
+[ -d "$SCRIPT_DIR/templates" ] || die "缺少 templates 目录，请使用完整的仓库目录运行，而不是单独下载 deploy.sh"
+command -v docker >/dev/null 2>&1 || die "未检测到 Docker。请先安装 Docker（飞牛应用中心或 apt 安装 docker-ce）后重试"
+
+if docker compose version >/dev/null 2>&1; then
+  COMPOSE=(docker compose)
+elif command -v docker-compose >/dev/null 2>&1; then
+  COMPOSE=(docker-compose)
+else
+  die "未检测到 Docker Compose 插件"
+fi
+
+if [ -z "$HOST_IP" ]; then
+  HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [ -n "$HOST_IP" ] || HOST_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk 'for(i=1;i<=NF;i++) if($i=="src") print $(i+1)')"
+fi
+[ -n "$HOST_IP" ] || die "无法自动探测本机 IP，请用 --host-ip 指定"
+[ "$QUEUE_AIRPRINT" != "$QUEUE_WEB" ] || die "两个队列名必须不同"
+
+log "目标主机 IP: $HOST_IP | 部署目录: $INSTALL_DIR | 网页端口: $WEB_PORT"
+if [ "$ASSUME_YES" -ne 1 ]; then
+  printf '确认开始部署？[Y/n] '
+  read -r ans || true
+  case "${ans:-Y}" in [nN]*) log '已取消'; exit 0 ;; esac
+fi
+
+# ----------------------------- 1. 修复 Docker（fnOS 专用） -----------------------------
+if [ "$DOCKER_FIX" -eq 1 ]; then
+  log '步骤 1/7: 修复 Docker data-root 与开机重置问题'
+  CURRENT_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+  if [ -n "$CURRENT_ROOT" ] && [ "$CURRENT_ROOT" != "/var/lib/docker" ] && [ "$ASSUME_YES" -ne 1 ]; then
+    warn "当前 Docker 数据目录为 $CURRENT_ROOT，改为 /var/lib/docker 后原有镜像/容器将不再显示"
+    printf '是否继续？[y/N] '
+    read -r ans || true
+    case "${ans:-N}" in [yY]*) ;; *) log '跳过 Docker 修复'; DOCKER_FIX=0 ;; esac
+  fi
+  if [ "$DOCKER_FIX" -eq 1 ]; then
+    backup_file /etc/docker/daemon.json
+    mkdir -p /etc/docker
+    cp -f "$SCRIPT_DIR/templates/daemon.json" /etc/docker/daemon.json
+    if [ -d /usr/trim ] || [ -f /usr/trim/bin/wait_resolv_nameserver.sh ]; then
+      mkdir -p /etc/systemd/system/docker.service.d
+      backup_file /etc/systemd/system/docker.service.d/override.conf
+      cp -f "$SCRIPT_DIR/templates/override.conf" /etc/systemd/system/docker.service.d/override.conf
+      systemctl daemon-reload
+    fi
+    systemctl restart docker
+    NEW_ROOT="$(docker info --format '{{.DockerRootDir}}')"
+    [ "$NEW_ROOT" = "/var/lib/docker" ] || die "Docker data-root 未生效：当前 $NEW_ROOT"
+    log "Docker data-root 已确认：$NEW_ROOT"
+  fi
+fi
+
+# ----------------------------- 2. 准备目录与凭据 -----------------------------
+log '步骤 2/7: 准备部署目录与随机管理员密码'
+mkdir -p "$INSTALL_DIR/etc/ppd" "$INSTALL_DIR/data" "$INSTALL_DIR/uploads" "$INSTALL_DIR/drivers" "$INSTALL_DIR/scans"
+if [ ! -f "$INSTALL_DIR/.env" ]; then
+  if command -v openssl >/dev/null 2>&1; then
+    PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)"
+  else
+    PASS="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)"
+  fi
+  cat > "$INSTALL_DIR/.env" <<EOF
+CUPSADMIN=print
+CUPSPASSWORD=${PASS}
+EOF
+  chmod 600 "$INSTALL_DIR/.env"
+  log "CUPS 管理账号：print"
+  log "CUPS 管理密码：$PASS  （请保存，本脚本不会再次显示）"
+else
+  log "沿用已有 $INSTALL_DIR/.env（未修改密码）"
+fi
+
+backup_file "$INSTALL_DIR/docker-compose.yml"
+sed -e "s#__IMAGE__#${IMAGE}#g" -e "s#__WEB_PORT__#${WEB_PORT}#g" \
+  "$SCRIPT_DIR/templates/docker-compose.yml" > "$INSTALL_DIR/docker-compose.yml"
+
+if [ ! -f "$INSTALL_DIR/etc/cupsd.conf" ] || [ "$(grep -c 'PreserveJobHistory' "$INSTALL_DIR/etc/cupsd.conf" || true)" -eq 0 ]; then
+  backup_file "$INSTALL_DIR/etc/cupsd.conf"
+  cp -f "$SCRIPT_DIR/templates/cupsd.conf" "$INSTALL_DIR/etc/cupsd.conf"
+fi
+cp -f "$SCRIPT_DIR/templates/HP_LaserJet_1020.ppd" "$INSTALL_DIR/etc/ppd/HP_LaserJet_1020.ppd"
+
+# ----------------------------- 3. 启动容器 -----------------------------
+log '步骤 3/7: 启动 cups-web 容器'
+(cd "$INSTALL_DIR" && "${COMPOSE[@]}" up -d)
+
+for _ in $(seq 1 40); do
+  if docker exec cups lpstat -r 2>/dev/null | grep -q 'scheduler is running'; then break; fi
+  sleep 1
+done
+docker exec cups lpstat -r | grep -q 'scheduler is running' || die 'CUPS 调度器未能启动，请查看 docker logs cups'
+
+# ----------------------------- 4. 驱动、固件与队列 -----------------------------
+log '步骤 4/7: 安装驱动、准备固件并创建打印队列'
+docker cp "$INSTALL_DIR/etc/ppd/HP_LaserJet_1020.ppd" cups:/tmp/hp1020.ppd
+docker exec -i \
+  -e PRINTER_NAME="$PRINTER_NAME" \
+  -e QUEUE_AIRPRINT="$QUEUE_AIRPRINT" \
+  -e QUEUE_WEB="$QUEUE_WEB" \
+  -e USB_SERIAL="$USB_SERIAL" \
+  cups bash -s < "$SCRIPT_DIR/scripts/setup-queues.sh"
+
+# ----------------------------- 5. cups-web 免登录与保留策略 -----------------------------
+if [ "$GUEST_MODE" -eq 1 ]; then
+  log '步骤 5/7: 开启 cups-web 访客模式与 7 天保留策略'
+  docker exec cups python3 - <<'PY'
+import sqlite3
+db = "/data/cups-web.db"
+con = sqlite3.connect(db)
+for k, v in [("guest_mode", "1"), ("retention_days", "7"), ("save_history", "1")]:
+    con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
+con.commit()
+con.close()
+PY
+  docker restart cups >/dev/null
+  for _ in $(seq 1 40); do
+    if curl -fsS "http://127.0.0.1:${WEB_PORT}/api/public-settings" 2>/dev/null | grep -q '"guestMode":true'; then break; fi
+    sleep 1
+  done
+  curl -fsS "http://127.0.0.1:${WEB_PORT}/api/public-settings" | grep -q '"guestMode":true' \
+    || warn '访客模式未在接口中确认，可在网页设置中手动开启'
+fi
+
+# ----------------------------- 6. AirPrint 广播与 udev 规则 -----------------------------
+log '步骤 6/7: 配置 AirPrint/mDNS 广播与固件 udev 规则'
+if ! command -v avahi-daemon >/dev/null 2>&1; then
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq avahi-daemon
+fi
+backup_file /etc/avahi/services/hp1020-airprint.service
+sed -e "s#__PRINTER_NAME__#${PRINTER_NAME}#g" \
+    -e "s#__QUEUE_AIRPRINT__#${QUEUE_AIRPRINT}#g" \
+    -e "s#__HOST_IP__#${HOST_IP}#g" \
+    "$SCRIPT_DIR/templates/hp1020-airprint.service" > /etc/avahi/services/hp1020-airprint.service
+
+backup_file /etc/udev/rules.d/99-hp-fw.rules
+cp -f "$SCRIPT_DIR/templates/99-hp-fw.rules" /etc/udev/rules.d/99-hp-fw.rules
+systemctl enable --now avahi-daemon >/dev/null 2>&1 || true
+systemctl restart avahi-daemon
+udevadm control --reload-rules
+
+# ----------------------------- 7. 自检 -----------------------------
+log '步骤 7/7: 自检'
+echo '--- CUPS 队列 ---'
+docker exec cups lpstat -p -d
+echo '--- AirPrint 广播 ---'
+if command -v avahi-browse >/dev/null 2>&1; then
+  avahi-browse -r -t _airprint._sub._ipp._tcp 2>/dev/null | grep -E '^=|^   (hostname|address|port|txt)' || true
+fi
+echo '--- 网页服务 ---'
+curl -fsS "http://127.0.0.1:${WEB_PORT}/api/public-settings" || true
+echo
+
+cat <<EOF
+================== 部署完成 ==================
+网页打印（家人免登录直接使用）：
+  http://${HOST_IP}:${WEB_PORT}
+
+iPhone / iPad（AirPrint 直连）：
+  App 内「分享 -> 打印」-> 选择 "${PRINTER_NAME}"
+
+Android（Mopria 直连）：
+  系统设置中开启「默认打印服务」或安装 Mopria Print Service
+
+Windows / 电脑（IPP 直连）：
+  打印机地址：http://${HOST_IP}:631/printers/${QUEUE_WEB}
+  驱动建议选择：Microsoft IPP Class Driver
+
+CUPS 管理页：
+  http://${HOST_IP}:631   （账号 print，密码见上方或 ${INSTALL_DIR}/.env）
+
+注意事项：
+  1. 两条队列共用同一 USB 打印机，请勿并发打印。
+  2. iPhone 若仍显示旧名称，在打印列表点「ⓘ -> 移除打印机」后重新发现。
+  3. 系统更新后如 Docker data-root 被重置，重新执行本脚本即可恢复。
+==============================================
+EOF

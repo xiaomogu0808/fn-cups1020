@@ -1,0 +1,27 @@
+services:
+  cups:
+    image: __IMAGE__
+    container_name: cups
+    user: root
+    hostname: CUPS
+    network_mode: host
+    security_opt:
+      - apparmor:unconfined
+    environment:
+      - CUPSADMIN=${CUPSADMIN:-print}
+      - CUPSPASSWORD=${CUPSPASSWORD}
+      - TZ=Asia/Shanghai
+      - LISTEN_ADDR=:__WEB_PORT__
+      - SCAN_DIR=/scans
+    volumes:
+      - ./etc:/etc/cups
+      - ./data:/data
+      - ./uploads:/uploads
+      - ./drivers:/opt/cups-drivers/data
+      - ./scans:/scans
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
+    device_cgroup_rules:
+      - "c 189:* rmw"
+    privileged: true
+    restart: unless-stopped
