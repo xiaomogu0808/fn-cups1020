@@ -183,6 +183,7 @@ log '步骤 3/7: 启动 cups-web 容器'
 # 否则容器内的 lpadmin / lpinfo 会报 Forbidden
 docker exec -u root cups bash -c '
   f=/etc/cups/cups-files.conf
+  [ -f "$f" ] || : > "$f"
   cp -n "$f" "${f}.bak-deploy" 2>/dev/null || true
   if grep -q "^[[:space:]]*SystemGroup" "$f"; then
     sed -i "s/^[[:space:]]*SystemGroup.*/SystemGroup root lpadmin/" "$f"
@@ -209,24 +210,32 @@ docker exec -i \
   cups bash -s < "$SCRIPT_DIR/scripts/setup-queues.sh"
 
 # ----------------------------- 5. cups-web 免登录与保留策略 -----------------------------
-if [ "$GUEST_MODE" -eq 1 ]; then
-  log '步骤 5/7: 开启 cups-web 访客模式与 7 天保留策略'
-  docker exec cups python3 - <<'PY'
+write_guest_settings() {
+  docker exec cups python3 -c '
 import sqlite3
-db = "/data/cups-web.db"
-con = sqlite3.connect(db)
+con = sqlite3.connect("/data/cups-web.db")
 for k, v in [("guest_mode", "1"), ("retention_days", "7"), ("save_history", "1")]:
     con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
 con.commit()
-con.close()
-PY
-  # 注意：不要在此重启容器，cups-web 启动时会用默认值覆盖 settings 表
-  for _ in $(seq 1 15); do
-    if curl -fsS "http://127.0.0.1:${WEB_PORT}/api/public-settings" 2>/dev/null | grep -q '"guestMode":true'; then break; fi
-    sleep 1
-  done
-  curl -fsS "http://127.0.0.1:${WEB_PORT}/api/public-settings" | grep -q '"guestMode":true' \
-    || warn '访客模式未在接口中确认，可在网页设置中手动开启'
+con.close()' >/dev/null 2>&1
+}
+web_ready() { curl -fsS "http://127.0.0.1:${WEB_PORT}/api/public-settings" >/dev/null 2>&1; }
+guest_on() { curl -fsS "http://127.0.0.1:${WEB_PORT}/api/public-settings" 2>/dev/null | grep -q '"guestMode":true'; }
+
+if [ "$GUEST_MODE" -eq 1 ]; then
+  log '步骤 5/7: 开启 cups-web 访客模式与 7 天保留策略'
+  # 全新容器会异步初始化数据库，过早写入会被启动流程的默认值覆盖
+  for _ in $(seq 1 60); do web_ready && break; sleep 1; done
+  write_guest_settings
+  for _ in $(seq 1 10); do guest_on && break; sleep 1; done
+  if ! guest_on; then
+    warn '首次写入被应用启动初始化覆盖，重启容器后重新写入'
+    docker restart cups >/dev/null
+    for _ in $(seq 1 60); do web_ready && break; sleep 1; done
+    write_guest_settings
+    for _ in $(seq 1 15); do guest_on && break; sleep 1; done
+  fi
+  guest_on || warn '访客模式未在接口中确认，可在网页设置中手动开启'
 fi
 
 # ----------------------------- 6. AirPrint 广播与 udev 规则 -----------------------------

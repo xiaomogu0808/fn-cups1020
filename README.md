@@ -368,6 +368,8 @@ tar -czf "/vol2/backup/cups-web-$(date +%F).tar.gz" /opt/cups-web \
 | 8 | `Failed to find user 'avahi'` | 缺失 `avahi` 系统用户/组及 `/run/avahi-daemon` | 自动 `groupadd -r avahi` / `useradd -r` 并创建运行目录 |
 | 9 | `not allowed to own the service "org.freedesktop.Avahi"` | 缺失 `/etc/dbus-1/system.d/avahi-dbus.conf`，D-Bus 拒绝注册 Avahi 服务名 | 自动写入标准 D-Bus 策略并重启 `dbus` |
 | 10 | 卸载后重装，`systemctl restart docker` 后报 `Cannot connect to the Docker daemon` | 飞牛 `docker.service` 重启需 5–15 秒，脚本在重启命令返回后立即执行 `docker info`，形成时序竞态 | 重启后轮询 `docker info` 最多 90 秒，确认守护进程就绪再继续 |
+| 11 | 全新容器重装后 `guest_mode` 仍为 `0` | 容器刚启动时 cups-web 异步初始化数据库，过早写入 `settings` 表会被启动流程的默认值覆盖 | 先等待 `/api/public-settings` 就绪再写库；若仍失败则重启容器一次并重新写入，不再二次重启 |
+| 12 | 部署日志出现 `grep: /etc/cups/cups-files.conf: No such file or directory` | 新版镜像默认不带 `cups-files.conf` | 写 `SystemGroup` 前先创建空文件，消除报错噪音 |
 
 另外两项使用层面的实测发现：
 

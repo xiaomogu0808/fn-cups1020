@@ -14,13 +14,16 @@ docker exec cups ls -l /lib/firmware/hp/sihp1020.dl 2>/dev/null || echo '固件 
 
 printf '\n=== 3. CUPS 队列 ===\n'
 docker exec cups lpstat -p -d 2>&1 || true
-docker exec cups lpoptions -p HP_LaserJet_1020 2>/dev/null | tr ' ' '\n' | grep -E 'printer-info=|printer-location=|printer-make-and-model=|device-uri=' || true
+docker exec cups lpstat -l -p 2>/dev/null | grep -E 'Description:|Location:' || true
+docker exec cups lpstat -v 2>/dev/null | grep 'device for' || true
 
 printf '\n=== 4. AirPrint / mDNS 广播 ===\n'
+systemctl is-active avahi-daemon.service 2>/dev/null || true
 if command -v avahi-browse >/dev/null 2>&1; then
   avahi-browse -r -t _airprint._sub._ipp._tcp 2>/dev/null | grep -E '^=|^   (hostname|address|port|txt)' || echo '未发现 AirPrint 广播'
 else
-  echo 'avahi-browse 不可用'
+  echo 'avahi-browse 不可用，改用 avahi 服务日志确认：'
+  journalctl -u avahi-daemon.service -n 40 --no-pager 2>/dev/null | grep 'successfully established' || echo '未发现 AirPrint 广播'
 fi
 
 printf '\n=== 5. 网页打印服务 ===\n'
