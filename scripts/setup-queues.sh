@@ -39,11 +39,30 @@ fi
 [ -s "$FW" ] || { log '错误：无法获取 sihp1020.dl'; exit 1; }
 log "固件就绪：$FW ($(stat -c %s "$FW") bytes)"
 
-# 2. 发现 USB 设备 URI
+# 2. 发现 USB 设备 URI（lpinfo 受 CUPS 策略限制时回退读取 sysfs）
 if [ -z "$USB_SERIAL" ]; then
-  USB_LINE="$(lpinfo -v | grep -i 'usb://HP/LaserJet%201020' | head -n1 || true)"
-  [ -n "$USB_LINE" ] || { log '错误：未检测到 HP LaserJet 1020 USB 设备，请确认打印机已开机并连接 N1'; lpinfo -v; exit 1; }
-  USB_URI="$(printf '%s' "$USB_LINE" | awk '{print $2}')"
+  USB_URI=""
+  USB_LINE="$(lpinfo -v 2>/dev/null | grep -i 'usb://HP/LaserJet%201020' | head -n1 || true)"
+  if [ -n "$USB_LINE" ]; then
+    USB_URI="$(printf '%s' "$USB_LINE" | awk '{print $2}')"
+  else
+    for d in /sys/bus/usb/devices/*; do
+      [ -f "$d/idVendor" ] && [ "$(cat "$d/idVendor")" = "03f0" ] &&
+      [ -f "$d/idProduct" ] && [ "$(cat "$d/idProduct")" = "2b17" ] || continue
+      S="$(cat "$d/serial" 2>/dev/null || true)"
+      if [ -n "$S" ]; then
+        USB_URI="usb://HP/LaserJet%201020?serial=${S}"
+      else
+        USB_URI="usb://HP/LaserJet%201020"
+      fi
+      break
+    done
+  fi
+  [ -n "$USB_URI" ] || {
+    log '错误：未检测到 HP LaserJet 1020 USB 设备，请确认打印机已开机并连接 N1'
+    lpinfo -v 2>&1 || true
+    exit 1
+  }
 else
   USB_URI="usb://HP/LaserJet%201020?serial=${USB_SERIAL}"
 fi

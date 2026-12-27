@@ -151,9 +151,11 @@ backup_file "$INSTALL_DIR/docker-compose.yml"
 sed -e "s#__IMAGE__#${IMAGE}#g" -e "s#__WEB_PORT__#${WEB_PORT}#g" \
   "$SCRIPT_DIR/templates/docker-compose.yml" > "$INSTALL_DIR/docker-compose.yml"
 
-if [ ! -f "$INSTALL_DIR/etc/cupsd.conf" ] || [ "$(grep -c 'PreserveJobHistory' "$INSTALL_DIR/etc/cupsd.conf" || true)" -eq 0 ]; then
+CUPSD_CHANGED=0
+if [ ! -f "$INSTALL_DIR/etc/cupsd.conf" ] || ! cmp -s "$SCRIPT_DIR/templates/cupsd.conf" "$INSTALL_DIR/etc/cupsd.conf"; then
   backup_file "$INSTALL_DIR/etc/cupsd.conf"
   cp -f "$SCRIPT_DIR/templates/cupsd.conf" "$INSTALL_DIR/etc/cupsd.conf"
+  CUPSD_CHANGED=1
 fi
 cp -f "$SCRIPT_DIR/templates/HP_LaserJet_1020.ppd" "$INSTALL_DIR/etc/ppd/HP_LaserJet_1020.ppd"
 
@@ -161,6 +163,10 @@ cp -f "$SCRIPT_DIR/templates/HP_LaserJet_1020.ppd" "$INSTALL_DIR/etc/ppd/HP_Lase
 log '步骤 3/7: 启动 cups-web 容器'
 (cd "$INSTALL_DIR" && "${COMPOSE[@]}" up -d)
 
+if [ "$CUPSD_CHANGED" -eq 1 ] && docker ps --format '{{.Names}}' | grep -qx cups; then
+  log 'cupsd.conf 已更新，重启容器以加载新配置'
+  docker restart cups >/dev/null
+fi
 for _ in $(seq 1 40); do
   if docker exec cups lpstat -r 2>/dev/null | grep -q 'scheduler is running'; then break; fi
   sleep 1
