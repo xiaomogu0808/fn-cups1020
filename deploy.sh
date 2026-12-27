@@ -204,8 +204,8 @@ for k, v in [("guest_mode", "1"), ("retention_days", "7"), ("save_history", "1")
 con.commit()
 con.close()
 PY
-  docker restart cups >/dev/null
-  for _ in $(seq 1 40); do
+  # 注意：不要在此重启容器，cups-web 启动时会用默认值覆盖 settings 表
+  for _ in $(seq 1 15); do
     if curl -fsS "http://127.0.0.1:${WEB_PORT}/api/public-settings" 2>/dev/null | grep -q '"guestMode":true'; then break; fi
     sleep 1
   done
@@ -226,8 +226,17 @@ sed -e "s#__PRINTER_NAME__#${PRINTER_NAME}#g" \
 
 backup_file /etc/udev/rules.d/99-hp-fw.rules
 cp -f "$SCRIPT_DIR/templates/99-hp-fw.rules" /etc/udev/rules.d/99-hp-fw.rules
-systemctl enable --now avahi-daemon >/dev/null 2>&1 || true
-systemctl restart avahi-daemon
+systemctl enable avahi-daemon >/dev/null 2>&1 || true
+if ! systemctl restart avahi-daemon >/dev/null 2>&1; then
+  warn '宿主机 avahi-daemon 启动失败，尝试停止容器内占用的 UDP 5353 服务'
+  docker exec -u root cups bash -c 'pkill -f avahi-daemon || true' >/dev/null 2>&1 || true
+  sleep 1
+  if systemctl restart avahi-daemon >/dev/null 2>&1; then
+    log 'avahi-daemon 已启动'
+  else
+    warn 'avahi-daemon 仍未启动，请检查 journalctl -u avahi-daemon.service'
+  fi
+fi
 udevadm control --reload-rules
 
 # ----------------------------- 7. 自检 -----------------------------
