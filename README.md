@@ -99,6 +99,25 @@ sudo bash deploy.sh --no-guest               # 需要用户登录网页时
 sudo bash scripts/check.sh
 ```
 
+### 3.1 账号与密码说明（三个入口，两套账号）
+
+| 入口 | 地址 | 账号 / 密码 | 说明 |
+|---|---|---|---|
+| 网页打印页（家人使用） | `http://YOUR_NAS_IP:1180` | **无需登录** | 已开启访客模式，打开即可上传打印 |
+| 网页管理后台（cups-web） | `http://YOUR_NAS_IP:1180` 右上角登录 | `admin` / `admin` | 容器首次初始化的默认管理员。**首次登录后请立即在「用户管理」修改密码**；`guest` 账号由访客模式自动管理 |
+| CUPS 管理页（队列/驱动/打印机） | `http://YOUR_NAS_IP:631` | `print` / 随机密码 | 密码在部署时随机生成、仅步骤 2 显示一次，保存在 `/opt/cups-web/.env` 的 `CUPSPASSWORD`（权限 600） |
+
+- 忘记或错过随机密码时随时查看：
+
+  ```bash
+  sudo bash scripts/show-credentials.sh
+  # 或
+  sudo grep -E 'CUPSADMIN|CUPSPASSWORD' /opt/cups-web/.env
+  ```
+
+- 网页后台的 `admin` 密码与 CUPS 631 的 `print` 密码是两套独立体系：前者存于 cups-web 的 SQLite（`users` 表），后者是容器内的系统账号 `print`（`lpadmin` 组）。
+- 两者均只应在家庭内网使用，请勿把 1180 / 631 暴露到公网。
+
 ---
 
 ## 4. 手动分步教程（理解每一步的作用）
@@ -344,6 +363,7 @@ tar -czf "/vol2/backup/cups-web-$(date +%F).tar.gz" /opt/cups-web \
 | `uninstall.sh` | 卸载脚本（默认保留数据备份） |
 | `scripts/setup-queues.sh` | 容器内驱动、固件与双队列初始化 |
 | `scripts/check.sh` | 部署后自检 |
+| `scripts/show-credentials.sh` | 查看网页打印、cups-web 后台与 CUPS 631 的登录入口及账号密码 |
 | `templates/docker-compose.yml` | cups-web 容器编排 |
 | `templates/cupsd.conf` | CUPS 主配置（监听、共享、日志与作业保留） |
 | `templates/HP_LaserJet_1020.ppd` | 统一显示名称的 A4 foo2zjs PPD |

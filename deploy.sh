@@ -328,12 +328,29 @@ Windows / 电脑（IPP 直连）：
   打印机地址：http://${HOST_IP}:631/printers/${QUEUE_WEB}
   驱动建议选择：Microsoft IPP Class Driver
 
-CUPS 管理页：
-  http://${HOST_IP}:631   （账号 print，密码见上方或 ${INSTALL_DIR}/.env）
+================== 账号与密码 ==================
+1) 网页打印页（家人使用，无需登录）：
+   http://${HOST_IP}:${WEB_PORT}
+   已开启访客模式，打开即可上传打印。
+
+2) 网页管理后台（修改设置/用户/打印记录）：
+   http://${HOST_IP}:${WEB_PORT}  点右上角登录
+   默认管理员账号：admin
+   默认管理员密码：admin
+   ⚠ 首次登录后请立即在「用户管理」中修改密码。
+
+3) CUPS 管理页（队列/驱动/打印机管理）：
+   http://${HOST_IP}:631
+   账号：print
+   密码：${INSTALL_DIR}/.env 中的 CUPSPASSWORD（脚本仅在步骤 2 显示一次）
+   查看命令：sudo grep -E 'CUPSADMIN|CUPSPASSWORD' ${INSTALL_DIR}/.env
+
+随时重新查看：sudo bash scripts/show-credentials.sh
 
 注意事项：
   1. 两条队列共用同一 USB 打印机，请勿并发打印。
   2. iPhone 若仍显示旧名称，在打印列表点「ⓘ -> 移除打印机」后重新发现。
   3. 系统更新后如 Docker data-root 被重置，重新执行本脚本即可恢复。
+  4. 请勿将 1180 / 631 端口映射到公网。
 ==============================================
 EOF
