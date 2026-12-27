@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # HP LaserJet 1020 / 1020 Plus 在飞牛 fnOS 上的一键部署脚本
-# 项目：https://github.com/<your-account>/fn-cups1020
-# 用法：git clone <repo-url> && cd fn-cups1020 && sudo bash deploy.sh [--host-ip <N1-IP>] [--yes]
+# 项目：https://github.com/xiaomogu0808/fn-cups1020
+# 用法：git clone https://github.com/xiaomogu0808/fn-cups1020.git && cd fn-cups1020 && sudo bash deploy.sh [--host-ip YOUR_NAS_IP] [--yes]
 set -euo pipefail
 
 # ----------------------------- 默认参数 -----------------------------
@@ -13,6 +13,8 @@ QUEUE_AIRPRINT="HP_LaserJet_1020"   # iPhone AirPrint / Android Mopria
 QUEUE_WEB="HP1020Plus"              # 网页打印 / Windows IPP
 HOST_IP=""
 USB_SERIAL=""
+CUPS_ADMIN="admin"                  # CUPS 631 管理页账号
+CUPS_PASS="admin"                   # CUPS 631 管理页密码（可用 --cups-password 修改）
 DOCKER_FIX=1
 GUEST_MODE=1
 ASSUME_YES=0
@@ -32,6 +34,8 @@ usage() {
   --queue-airprint NAME AirPrint/Android 队列（默认 HP_LaserJet_1020）
   --queue-web NAME      网页/Windows 队列（默认 HP1020Plus）
   --usb-serial SERIAL   强制指定 USB 序列号（默认自动发现）
+  --cups-admin NAME     CUPS 631 管理页账号（默认 admin）
+  --cups-password PASS  CUPS 631 管理页密码（默认 admin）
   --skip-docker-fix     跳过 Docker data-root 与 systemd override 修复
   --no-guest            不开启 cups-web 免登录访客模式
   -y, --yes             非交互模式（对所有提示采用默认值）
@@ -49,6 +53,8 @@ while [ $# -gt 0 ]; do
     --queue-airprint)  QUEUE_AIRPRINT="${2:-}"; shift 2 ;;
     --queue-web)       QUEUE_WEB="${2:-}"; shift 2 ;;
     --usb-serial)      USB_SERIAL="${2:-}"; shift 2 ;;
+    --cups-admin)      CUPS_ADMIN="${2:-}"; shift 2 ;;
+    --cups-password)   CUPS_PASS="${2:-}"; shift 2 ;;
     --skip-docker-fix) DOCKER_FIX=0; shift ;;
     --no-guest)        GUEST_MODE=0; shift ;;
     -y|--yes)          ASSUME_YES=1; shift ;;
@@ -144,23 +150,30 @@ if [ "$DOCKER_FIX" -eq 1 ]; then
 fi
 
 # ----------------------------- 2. 准备目录与凭据 -----------------------------
-log '步骤 2/7: 准备部署目录与随机管理员密码'
+log '步骤 2/7: 准备部署目录与 CUPS 管理凭据'
 mkdir -p "$INSTALL_DIR/etc/ppd" "$INSTALL_DIR/data" "$INSTALL_DIR/uploads" "$INSTALL_DIR/drivers" "$INSTALL_DIR/scans"
+[ -n "$CUPS_ADMIN" ] && [ -n "$CUPS_PASS" ] || die "CUPS 账号与密码不能为空"
+ENV_CHANGED=0
 if [ ! -f "$INSTALL_DIR/.env" ]; then
-  if command -v openssl >/dev/null 2>&1; then
-    PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)"
-  else
-    PASS="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)"
-  fi
   cat > "$INSTALL_DIR/.env" <<EOF
-CUPSADMIN=print
-CUPSPASSWORD=${PASS}
+CUPSADMIN=${CUPS_ADMIN}
+CUPSPASSWORD=${CUPS_PASS}
 EOF
   chmod 600 "$INSTALL_DIR/.env"
-  log "CUPS 管理账号：print"
-  log "CUPS 管理密码：$PASS  （请保存，本脚本不会再次显示）"
+  ENV_CHANGED=1
 else
-  log "沿用已有 $INSTALL_DIR/.env（未修改密码）"
+  OLD_ENV="$(cat "$INSTALL_DIR/.env")"
+  {
+    grep -vE '^(CUPSADMIN|CUPSPASSWORD)=' "$INSTALL_DIR/.env" 2>/dev/null || true
+    printf 'CUPSADMIN=%s\nCUPSPASSWORD=%s\n' "$CUPS_ADMIN" "$CUPS_PASS"
+  } > "$INSTALL_DIR/.env.new"
+  mv -f "$INSTALL_DIR/.env.new" "$INSTALL_DIR/.env"
+  chmod 600 "$INSTALL_DIR/.env"
+  if [ "$OLD_ENV" != "$(cat "$INSTALL_DIR/.env")" ]; then ENV_CHANGED=1; fi
+fi
+log "CUPS 管理账号：${CUPS_ADMIN}    密码：${CUPS_PASS}"
+if [ "$CUPS_PASS" = "admin" ]; then
+  warn 'CUPS 管理页使用弱密码 admin/admin，仅适用于家庭内网，请勿暴露 631 端口到公网'
 fi
 
 backup_file "$INSTALL_DIR/docker-compose.yml"
@@ -177,7 +190,12 @@ cp -f "$SCRIPT_DIR/templates/HP_LaserJet_1020.ppd" "$INSTALL_DIR/etc/ppd/HP_Lase
 
 # ----------------------------- 3. 启动容器 -----------------------------
 log '步骤 3/7: 启动 cups-web 容器'
-(cd "$INSTALL_DIR" && "${COMPOSE[@]}" up -d)
+if [ "$ENV_CHANGED" -eq 1 ]; then
+  # .env 中的 CUPS 管理凭据变化时需重建容器，环境变量才会重新注入
+  (cd "$INSTALL_DIR" && "${COMPOSE[@]}" up -d --force-recreate)
+else
+  (cd "$INSTALL_DIR" && "${COMPOSE[@]}" up -d)
+fi
 
 # cups-files.conf 不在挂载目录中，需在容器内确保 root 属于 CUPS @SYSTEM 组，
 # 否则容器内的 lpadmin / lpinfo 会报 Forbidden
@@ -341,9 +359,10 @@ Windows / 电脑（IPP 直连）：
 
 3) CUPS 管理页（队列/驱动/打印机管理）：
    http://${HOST_IP}:631
-   账号：print
-   密码：${INSTALL_DIR}/.env 中的 CUPSPASSWORD（脚本仅在步骤 2 显示一次）
-   查看命令：sudo grep -E 'CUPSADMIN|CUPSPASSWORD' ${INSTALL_DIR}/.env
+   账号：${CUPS_ADMIN}
+   密码：${CUPS_PASS}
+   （如需修改：编辑 ${INSTALL_DIR}/.env 的 CUPSADMIN/CUPSPASSWORD 后重跑本脚本，
+     或部署时使用 --cups-admin / --cups-password 参数）
 
 随时重新查看：sudo bash scripts/show-credentials.sh
 

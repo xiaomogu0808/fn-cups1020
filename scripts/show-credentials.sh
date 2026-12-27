@@ -26,7 +26,7 @@ printf '  http://%s:631\n' "$HOST_IP"
 if [ -r "$INSTALL_DIR/.env" ]; then
   admin="$(grep -E '^CUPSADMIN=' "$INSTALL_DIR/.env" | cut -d= -f2-)"
   pass="$(grep -E '^CUPSPASSWORD=' "$INSTALL_DIR/.env" | cut -d= -f2-)"
-  printf '  账号：%s\n' "${admin:-print}"
+  printf '  账号：%s\n' "${admin:-admin}"
   printf '  密码：%s\n' "${pass:-<未找到 CUPSPASSWORD>}"
   printf '  文件：%s/.env（权限 600）\n' "$INSTALL_DIR"
 else

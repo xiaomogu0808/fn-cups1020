@@ -9,7 +9,7 @@
 | Android | Mopria / 默认打印服务直连 | 系统打印面板 |
 | Windows / macOS 电脑 | IPP 网络打印机 | `http://YOUR_NAS_IP:631/printers/HP1020Plus` |
 
-全部配置均来自一套在飞牛 N1 上实测通过的环境；部署脚本幂等、自动备份原有配置、随机生成管理密码且不包含任何账号或密码。
+全部配置均来自一套在飞牛 N1 上实测通过的环境；部署脚本幂等、自动备份原有配置，默认使用统一的 CUPS 管理凭据 `admin` / `admin`（可用 `--cups-admin` / `--cups-password` 覆盖），仓库本身不包含任何真实账号或密码。
 
 ---
 
@@ -77,7 +77,7 @@ sudo bash deploy.sh
 脚本会依次完成 7 步，并在执行前备份所有将被修改的现有配置：
 
 1. 修复 Docker `data-root` 与 systemd override（可用 `--skip-docker-fix` 跳过）
-2. 创建 `/opt/cups-web` 目录，生成 20 位随机 `CUPSPASSWORD`（写入 `.env`，权限 600，仅显示一次）
+2. 创建 `/opt/cups-web` 目录，写入 CUPS 管理凭据到 `.env`（权限 600；默认 `CUPSADMIN=admin`、`CUPSPASSWORD=admin`，可用参数覆盖；凭据变化时自动重建容器生效）
 3. `docker compose up -d` 启动 `cups` 容器
 4. 容器内安装 `printer-driver-foo2zjs`、下载 `sihp1020.dl`、自动发现 USB 序列号、加载统一名称的 PPD、建立两条队列
 5. 开启 cups-web 免登录访客模式、设置 7 天记录保留
@@ -105,9 +105,9 @@ sudo bash scripts/check.sh
 |---|---|---|---|
 | 网页打印页（家人使用） | `http://YOUR_NAS_IP:1180` | **无需登录** | 已开启访客模式，打开即可上传打印 |
 | 网页管理后台（cups-web） | `http://YOUR_NAS_IP:1180` 右上角登录 | `admin` / `admin` | 容器首次初始化的默认管理员。**首次登录后请立即在「用户管理」修改密码**；`guest` 账号由访客模式自动管理 |
-| CUPS 管理页（队列/驱动/打印机） | `http://YOUR_NAS_IP:631` | `print` / 随机密码 | 密码在部署时随机生成、仅步骤 2 显示一次，保存在 `/opt/cups-web/.env` 的 `CUPSPASSWORD`（权限 600） |
+| CUPS 管理页（队列/驱动/打印机） | `http://YOUR_NAS_IP:631` | `admin` / `admin` | 默认与网页后台一致。可用 `--cups-admin` / `--cups-password` 或修改 `/opt/cups-web/.env` 后重跑脚本调整；⚠ 弱密码仅适合家庭内网 |
 
-- 忘记或错过随机密码时随时查看：
+- 查看当前凭据或修改后确认：
 
   ```bash
   sudo bash scripts/show-credentials.sh
@@ -115,7 +115,7 @@ sudo bash scripts/check.sh
   sudo grep -E 'CUPSADMIN|CUPSPASSWORD' /opt/cups-web/.env
   ```
 
-- 网页后台的 `admin` 密码与 CUPS 631 的 `print` 密码是两套独立体系：前者存于 cups-web 的 SQLite（`users` 表），后者是容器内的系统账号 `print`（`lpadmin` 组）。
+- 网页后台的 `admin` 与 CUPS 631 的 `admin` 目前用户名和默认密码相同，但属于两套独立体系：前者存于 cups-web 的 SQLite（`users` 表），后者是容器内的系统账号 `admin`（`lpadmin` 组，由 `.env` 在容器首次启动时创建）。修改其中一套不会影响另一套。
 - 两者均只应在家庭内网使用，请勿把 1180 / 631 暴露到公网。
 
 ---
@@ -156,8 +156,8 @@ docker info --format '{{.DockerRootDir}}'   # 应为 /var/lib/docker
 mkdir -p /opt/cups-web/{etc/ppd,data,uploads,drivers,scans}
 cd /opt/cups-web
 cat > .env <<'ENV'
-CUPSADMIN=print
-CUPSPASSWORD=请替换为随机强密码
+CUPSADMIN=admin
+CUPSPASSWORD=admin
 ENV
 chmod 600 .env
 # 复制 templates/docker-compose.yml 与 templates/cupsd.conf 到当前目录
@@ -214,7 +214,7 @@ lpadmin -d HP1020Plus
 
 ### 4.4 开启 cups-web 访客模式
 
-访问 `http://YOUR_NAS_IP:1180`，使用 `.env` 中的账号 `print` 与密码登录，在「设置」中开启 **访客模式（免登录）**，保留历史与上传文件设为 7 天。也可在容器首次启动后直接写入数据库并重启一次：
+访问 `http://YOUR_NAS_IP:1180`，使用 cups-web 管理员账号 `admin` / `admin` 登录，在「设置」中开启 **访客模式（免登录）**，保留历史与上传文件设为 7 天。也可在容器首次启动后直接写入数据库并重启一次：
 
 ```bash
 docker exec cups python3 -c '
