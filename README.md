@@ -4,10 +4,10 @@
 
 | 终端 | 方式 | 入口 |
 |---|---|---|
-| 家人手机 / 电脑（零操作） | 网页上传打印，免登录 | `http://<N1-IP>:1180` |
+| 家人手机 / 电脑（零操作） | 网页上传打印，免登录 | `http://YOUR_NAS_IP:1180` |
 | iPhone / iPad | 原生 AirPrint 直连 | 系统「分享 → 打印」 |
 | Android | Mopria / 默认打印服务直连 | 系统打印面板 |
-| Windows / macOS 电脑 | IPP 网络打印机 | `http://<N1-IP>:631/printers/HP1020Plus` |
+| Windows / macOS 电脑 | IPP 网络打印机 | `http://YOUR_NAS_IP:631/printers/HP1020Plus` |
 
 全部配置均来自一套在飞牛 N1 上实测通过的环境；部署脚本幂等、自动备份原有配置、随机生成管理密码且不包含任何账号或密码。
 
@@ -21,8 +21,8 @@ HP LaserJet 1020 / 1020 Plus 属于 **host-based（GDI）打印机**：机身没
                       ┌──────────────────────────────────────────────┐
   iPhone AirPrint ────┤ 宿主机 avahi-daemon（AirPrint / _ipp._tcp）  │
   Android Mopria ─────┤  → rp=printers/HP_LaserJet_1020              │
-  Windows IPP ────────┤  → http://<IP>:631/printers/HP1020Plus       │
-  手机浏览器 ──────────┤  → http://<IP>:1180  (cups-web)              │
+  Windows IPP ────────┤  → http://YOUR_NAS_IP:631/printers/HP1020Plus       │
+  手机浏览器 ──────────┤  → http://YOUR_NAS_IP:1180  (cups-web)              │
                       └───────────────────┬──────────────────────────┘
                                           │ host 网络 631 / 1180
                       ┌───────────────────▼──────────────────────────┐
@@ -65,10 +65,12 @@ HP LaserJet 1020 / 1020 Plus 属于 **host-based（GDI）打印机**：机身没
 在 N1 上执行（SSH 登录，或使用飞牛终端）：
 
 ```bash
-git clone https://github.com/<your-account>/fn-cups1020.git
+git clone https://github.com/xiaomogu0808/fn-cups1020.git
 cd fn-cups1020
 sudo bash deploy.sh
 ```
+
+若您 Fork 了本仓库，请把上面地址中的 `xiaomogu0808` 换成自己的 GitHub 用户名。文档中的尖括号（如 `YOUR_NAS_IP`）均表示需要替换的占位符，直接复制命令时请勿保留尖括号。
 
 脚本会依次完成 7 步，并在执行前备份所有将被修改的现有配置：
 
@@ -191,7 +193,7 @@ lpadmin -d HP1020Plus
 
 ### 4.4 开启 cups-web 访客模式
 
-访问 `http://<N1-IP>:1180`，使用 `.env` 中的账号 `print` 与密码登录，在「设置」中开启 **访客模式（免登录）**，保留历史与上传文件设为 7 天。也可在容器首次启动后直接写入数据库并重启一次：
+访问 `http://YOUR_NAS_IP:1180`，使用 `.env` 中的账号 `print` 与密码登录，在「设置」中开启 **访客模式（免登录）**，保留历史与上传文件设为 7 天。也可在容器首次启动后直接写入数据库并重启一次：
 
 ```bash
 docker exec cups python3 -c '
@@ -253,7 +255,7 @@ udevadm control --reload-rules
 
 ### 5.1 手机网页版（推荐给家人）
 
-直接打开 `http://<N1-IP>:1180`。访客模式下无需登录即可上传 PDF、Office、图片、OFD、TXT 并打印。身份证打印功能在浏览器本地通过 Web Worker + WASM 合并预览，首次使用需下载约 14 MB 组件，高分辨率照片首次合成会偏慢；二次使用有缓存，建议上传前适当压缩照片。
+直接打开 `http://YOUR_NAS_IP:1180`。访客模式下无需登录即可上传 PDF、Office、图片、OFD、TXT 并打印。身份证打印功能在浏览器本地通过 Web Worker + WASM 合并预览，首次使用需下载约 14 MB 组件，高分辨率照片首次合成会偏慢；二次使用有缓存，建议上传前适当压缩照片。
 
 ### 5.2 iPhone / iPad（AirPrint 直连）
 
@@ -273,7 +275,7 @@ udevadm control --reload-rules
 「设置 → 蓝牙和其他设备 → 打印机和扫描仪 → 添加打印机」，选择「我需要的打印机不在列表中」→「使用 TCP/IP 地址或主机名添加打印机」→ 输入：
 
 ```
-http://<N1-IP>:631/printers/HP1020Plus
+http://YOUR_NAS_IP:631/printers/HP1020Plus
 ```
 
 驱动选择 **Microsoft IPP Class Driver**（不要选 HP LaserJet 1020 原生 GDI 驱动；原生驱动会向 CUPS 发送 GDI 数据并导致任务卡在「正在将数据发送到打印机」）。添加后打印测试页即可。
