@@ -101,7 +101,7 @@ sudo bash scripts/check.sh
 
 ## 4. 手动分步教程（理解每一步的作用）
 
-如不希望运行一键脚本，可按下列顺序手工操作。以下命令默认以 root 执行。
+如不希望运行一键脚本，可按下列顺序手工操作。以下命令**必须以 root 执行**：请先运行 `sudo -i` 切换到 root（提示符变为 `root@fnnas:~#`），或在每条命令前加 `sudo`。若用普通用户直接运行 `systemctl daemon-reload`，会触发 polkit 认证并要求 root 密码，导致认证失败。
 
 ### 4.1 固定 Docker 数据目录
 
