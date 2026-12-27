@@ -232,6 +232,29 @@ if ! id -u avahi >/dev/null 2>&1; then
   useradd -r -g avahi -d /run/avahi-daemon -s /usr/sbin/nologin -c "Avahi mDNS daemon" avahi 2>/dev/null || true
 fi
 install -d -o avahi -g avahi -m 755 /run/avahi-daemon 2>/dev/null || true
+# 精简系统可能缺少 D-Bus 策略，导致 avahi 无法取得 org.freedesktop.Avahi 名称
+if [ ! -f /etc/dbus-1/system.d/avahi-dbus.conf ]; then
+  cat > /etc/dbus-1/system.d/avahi-dbus.conf <<'EOF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <policy user="root">
+    <allow own="org.freedesktop.Avahi"/>
+    <allow send_destination="org.freedesktop.Avahi"/>
+    <allow receive_sender="org.freedesktop.Avahi"/>
+  </policy>
+  <policy user="avahi">
+    <allow own="org.freedesktop.Avahi"/>
+  </policy>
+  <policy context="default">
+    <allow send_destination="org.freedesktop.Avahi"/>
+    <allow receive_sender="org.freedesktop.Avahi"/>
+  </policy>
+</busconfig>
+EOF
+  chmod 644 /etc/dbus-1/system.d/avahi-dbus.conf
+  systemctl restart dbus >/dev/null 2>&1 || true
+fi
 backup_file /etc/avahi/services/hp1020-airprint.service
 sed -e "s#__PRINTER_NAME__#${PRINTER_NAME}#g" \
     -e "s#__QUEUE_AIRPRINT__#${QUEUE_AIRPRINT}#g" \
