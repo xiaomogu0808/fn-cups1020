@@ -221,11 +221,17 @@ if ! command -v avahi-daemon >/dev/null 2>&1 || [ ! -f /etc/avahi/avahi-daemon.c
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq avahi-daemon avahi-utils
   fi
 fi
-# 部分精简系统只有二进制而缺少默认配置，此时从 cups 容器复制一份
+# 部分精简系统只有二进制而缺少默认配置与运行账户，逐一补齐
 if [ ! -f /etc/avahi/avahi-daemon.conf ]; then
   mkdir -p /etc/avahi/services
   docker cp cups:/etc/avahi/avahi-daemon.conf /etc/avahi/avahi-daemon.conf 2>/dev/null || true
 fi
+chmod 644 /etc/avahi/avahi-daemon.conf 2>/dev/null || true
+if ! id -u avahi >/dev/null 2>&1; then
+  groupadd -r avahi 2>/dev/null || true
+  useradd -r -g avahi -d /run/avahi-daemon -s /usr/sbin/nologin -c "Avahi mDNS daemon" avahi 2>/dev/null || true
+fi
+install -d -o avahi -g avahi -m 755 /run/avahi-daemon 2>/dev/null || true
 backup_file /etc/avahi/services/hp1020-airprint.service
 sed -e "s#__PRINTER_NAME__#${PRINTER_NAME}#g" \
     -e "s#__QUEUE_AIRPRINT__#${QUEUE_AIRPRINT}#g" \
